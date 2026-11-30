@@ -38,10 +38,12 @@ watch(sugerencias, () => (marcado.value = Math.max(0, sugerencias.value.findInde
 
 const sinResultados = computed(() => normalizar(texto.value).length >= 3 && !sugerencias.value.length)
 
-// Nuevo ingreso: hace falta nombre y apellido
+// Nuevo ingreso: hace falta nombre y apellido, y que no sea exactamente alguien de la lista
 const nuevo = computed(() => {
-  if (!props.permitirNuevo || !sinResultados.value) return null
-  if (normalizar(texto.value).split(' ').filter((p) => p.length >= 2).length < 2) return null
+  if (!props.permitirNuevo) return null
+  const t = normalizar(texto.value)
+  if (t.split(' ').filter((p) => p.length >= 2).length < 2) return null
+  if (props.usuarios.some((u) => normalizar(u.nombre) === t)) return null
   const p = personaNueva(texto.value)
   return p.id === props.excluirId ? null : p
 })
@@ -62,14 +64,19 @@ async function quitar() {
 }
 
 function mover(paso) {
-  const n = sugerencias.value.length
+  const n = opciones.value.length
   if (!n) return
   abierto.value = true
   marcado.value = (marcado.value + paso + n) % n
 }
+// Opciones del menú: las sugerencias y, al final, "agregar como nuevo ingreso"
+const opciones = computed(() => (nuevo.value && !nuevoOcupado.value ? [...sugerencias.value, nuevo.value] : sugerencias.value))
+watch(opciones, () => {
+  if (marcado.value >= opciones.value.length) marcado.value = 0
+})
 function enter() {
-  if (sugerencias.value.length) elegir(sugerencias.value[marcado.value])
-  else if (nuevo.value && !nuevoOcupado.value) elegir(nuevo.value)
+  const u = opciones.value[marcado.value]
+  if (u) elegir(u)
 }
 
 defineExpose({ focus: () => entrada.value?.focus() })
@@ -97,7 +104,7 @@ defineExpose({ focus: () => entrada.value?.focus() })
         :placeholder="placeholder"
         autocomplete="off"
         role="combobox"
-        :aria-expanded="abierto && sugerencias.length > 0"
+        :aria-expanded="abierto && opciones.length > 0"
         @focus="abierto = true"
         @input="abierto = true"
         @blur="cerrarLuego"
@@ -125,6 +132,22 @@ defineExpose({ focus: () => entrada.value?.focus() })
             <kbd v-else-if="i === marcado" class="tecla">Enter</kbd>
           </button>
         </li>
+        <li v-if="nuevo && !nuevoOcupado" class="separado">
+          <button
+            type="button"
+            class="opcion"
+            :class="{ marcada: marcado === sugerencias.length }"
+            @mousedown.prevent="elegir(nuevo)"
+            @mouseenter="marcado = sugerencias.length"
+          >
+            <span class="icono-nuevo"><i class="bi bi-person-plus-fill"></i></span>
+            <span class="min-w-0 flex-grow-1 text-start">
+              <span class="d-block fw-semibold text-truncate">Agregar «{{ nuevo.nombre }}»</span>
+              <span class="d-block small text-soft">No está en la lista: nuevo ingreso</span>
+            </span>
+            <kbd v-if="marcado === sugerencias.length" class="tecla">Enter</kbd>
+          </button>
+        </li>
       </ul>
 
       <div v-if="sinResultados" class="no-esta mt-2">
@@ -136,6 +159,9 @@ defineExpose({ focus: () => entrada.value?.focus() })
           <div v-else-if="nuevoOcupado" class="small text-soft mt-1">«{{ nuevo.nombre }}» ya está inscrito en otra pareja.</div>
           <div v-else class="small text-soft mt-1">Si entró hace poco a Prolipa, escribe su nombre y apellido completos.</div>
         </template>
+      </div>
+      <div v-else-if="permitirNuevo && !texto" class="small text-soft mt-2">
+        <i class="bi bi-person-plus me-1"></i>¿No apareces en la lista? Escribe tu nombre y apellido completos y elige <b>Agregar</b>.
       </div>
     </div>
   </div>
@@ -184,6 +210,22 @@ defineExpose({ focus: () => entrada.value?.focus() })
 .opcion:disabled {
   opacity: 0.55;
   cursor: not-allowed;
+}
+.separado {
+  border-top: 1px solid var(--borde);
+  margin-top: 0.3rem;
+  padding-top: 0.3rem;
+}
+.icono-nuevo {
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 215, 0, 0.15);
+  color: var(--quito-gold);
 }
 .tecla {
   flex-shrink: 0;
