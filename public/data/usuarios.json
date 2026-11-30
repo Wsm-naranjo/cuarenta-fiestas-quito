@@ -28,6 +28,13 @@
         "depto": "Redacción"
     },
     {
+        "id": 101840,
+        "nombre": "Alex Daniel Inca Almeida",
+        "corto": "Alex Inca",
+        "ini": "AI",
+        "depto": "Comercial"
+    },
+    {
         "id": 96083,
         "nombre": "Alex Joel Caiza Punina",
         "corto": "Alex Caiza",
@@ -103,6 +110,13 @@
         "corto": "Bryan Álvarez",
         "ini": "BÁ",
         "depto": "Redacción"
+    },
+    {
+        "id": 101900,
+        "nombre": "Bryan Ivan Lojan Negron",
+        "corto": "Bryan Lojan",
+        "ini": "BL",
+        "depto": "Dirección Editorial"
     },
     {
         "id": 98227,
@@ -264,13 +278,6 @@
         "corto": "Daniel Calderon",
         "ini": "DC",
         "depto": "Bodega"
-    },
-    {
-        "id": 4531,
-        "nombre": "Dany Jose Soria Chisaguano",
-        "corto": "Dany Soria",
-        "ini": "DS",
-        "depto": "Comercial"
     },
     {
         "id": 94514,
@@ -1216,13 +1223,6 @@
         "corto": "William Morocho",
         "ini": "WM",
         "depto": "Diseño"
-    },
-    {
-        "id": 95269,
-        "nombre": "Xavier Alejandro Oviedo Enriquez",
-        "corto": "Xavier Oviedo",
-        "ini": "XO",
-        "depto": "Marketing"
     },
     {
         "id": 553,

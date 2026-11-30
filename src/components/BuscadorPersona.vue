@@ -1,22 +1,27 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, watch, nextTick } from 'vue'
 import Avatar from './Avatar.vue'
 import { normalizar } from '../firebase'
+import { personaNueva } from '../online/inscripciones'
 
 const props = defineProps({
   modelValue: { type: Object, default: null },
   usuarios: { type: Array, required: true },
   /** Map id → texto (con quién está inscrito) */
   inscritos: { type: Map, default: () => new Map() },
-  excluirId: { type: Number, default: null },
+  excluirId: { type: [Number, String], default: null },
   etiqueta: { type: String, required: true },
   id: { type: String, required: true },
   placeholder: { type: String, default: 'Escribe nombre y apellido' },
+  /** Deja inscribir a alguien que todavía no está en la lista (nuevo ingreso) */
+  permitirNuevo: { type: Boolean, default: true },
 })
-const emit = defineEmits(['update:modelValue'])
+const emit = defineEmits(['update:modelValue', 'elegido'])
 
 const texto = ref('')
 const abierto = ref(false)
+const marcado = ref(0)
+const entrada = ref(null)
 
 const sugerencias = computed(() => {
   const palabras = normalizar(texto.value).split(' ').filter(Boolean)
@@ -29,18 +34,45 @@ const sugerencias = computed(() => {
     })
     .slice(0, 8)
 })
+watch(sugerencias, () => (marcado.value = Math.max(0, sugerencias.value.findIndex((u) => !props.inscritos.has(u.id)))))
 
 const sinResultados = computed(() => normalizar(texto.value).length >= 3 && !sugerencias.value.length)
 
+// Nuevo ingreso: hace falta nombre y apellido
+const nuevo = computed(() => {
+  if (!props.permitirNuevo || !sinResultados.value) return null
+  if (normalizar(texto.value).split(' ').filter((p) => p.length >= 2).length < 2) return null
+  const p = personaNueva(texto.value)
+  return p.id === props.excluirId ? null : p
+})
+const nuevoOcupado = computed(() => !!nuevo.value && props.inscritos.has(nuevo.value.id))
+
 function elegir(u) {
+  if (!u || props.inscritos.has(u.id)) return
   emit('update:modelValue', u)
+  emit('elegido', u)
   texto.value = ''
   abierto.value = false
 }
 const cerrarLuego = () => setTimeout(() => (abierto.value = false), 150)
-function quitar() {
+async function quitar() {
   emit('update:modelValue', null)
+  await nextTick()
+  entrada.value?.focus()
 }
+
+function mover(paso) {
+  const n = sugerencias.value.length
+  if (!n) return
+  abierto.value = true
+  marcado.value = (marcado.value + paso + n) % n
+}
+function enter() {
+  if (sugerencias.value.length) elegir(sugerencias.value[marcado.value])
+  else if (nuevo.value && !nuevoOcupado.value) elegir(nuevo.value)
+}
+
+defineExpose({ focus: () => entrada.value?.focus() })
 </script>
 
 <template>
@@ -59,28 +91,51 @@ function quitar() {
     <div v-else class="position-relative">
       <input
         :id="id"
+        ref="entrada"
         v-model="texto"
         class="form-control form-control-lg"
         :placeholder="placeholder"
         autocomplete="off"
+        role="combobox"
+        :aria-expanded="abierto && sugerencias.length > 0"
         @focus="abierto = true"
+        @input="abierto = true"
         @blur="cerrarLuego"
-        @keydown.enter.prevent="sugerencias[0] && !inscritos.has(sugerencias[0].id) && elegir(sugerencias[0])"
+        @keydown.down.prevent="mover(1)"
+        @keydown.up.prevent="mover(-1)"
+        @keydown.esc="abierto = false"
+        @keydown.enter.prevent="enter"
       />
       <ul v-if="abierto && sugerencias.length" class="lista" role="listbox">
-        <li v-for="u in sugerencias" :key="u.id">
-          <button type="button" class="opcion" :disabled="inscritos.has(u.id)" @mousedown.prevent="elegir(u)">
+        <li v-for="(u, i) in sugerencias" :key="u.id">
+          <button
+            type="button"
+            class="opcion"
+            :class="{ marcada: i === marcado }"
+            :disabled="inscritos.has(u.id)"
+            @mousedown.prevent="elegir(u)"
+            @mouseenter="marcado = i"
+          >
             <Avatar :usuario="u" size="sm" />
             <span class="min-w-0 flex-grow-1 text-start">
               <span class="d-block fw-semibold text-truncate">{{ u.nombre }}</span>
               <span class="d-block small text-soft text-truncate">{{ u.departamento }}</span>
             </span>
             <span v-if="inscritos.has(u.id)" class="chip chip-amber">Ya inscrito</span>
+            <kbd v-else-if="i === marcado" class="tecla">Enter</kbd>
           </button>
         </li>
       </ul>
-      <div v-if="sinResultados" class="small text-warning mt-2">
-        <i class="bi bi-exclamation-circle me-1"></i>No está en la lista de colaboradores Prolipa. Revisa cómo lo escribiste.
+
+      <div v-if="sinResultados" class="no-esta mt-2">
+        <div class="small text-warning"><i class="bi bi-exclamation-circle me-1"></i>No aparece en la lista de colaboradores.</div>
+        <template v-if="permitirNuevo">
+          <button v-if="nuevo && !nuevoOcupado" type="button" class="btn btn-sm btn-outline-light mt-2" @mousedown.prevent="elegir(nuevo)">
+            <i class="bi bi-person-plus me-1"></i>Es nuevo ingreso: usar «{{ nuevo.nombre }}»
+          </button>
+          <div v-else-if="nuevoOcupado" class="small text-soft mt-1">«{{ nuevo.nombre }}» ya está inscrito en otra pareja.</div>
+          <div v-else class="small text-soft mt-1">Si entró hace poco a Prolipa, escribe su nombre y apellido completos.</div>
+        </template>
       </div>
     </div>
   </div>
@@ -123,12 +178,20 @@ function quitar() {
   padding: 0.45rem 0.5rem;
   color: #fff;
 }
-.opcion:hover:not(:disabled) {
-  background: rgba(255, 215, 0, 0.1);
+.opcion.marcada:not(:disabled) {
+  background: rgba(255, 215, 0, 0.12);
 }
 .opcion:disabled {
   opacity: 0.55;
   cursor: not-allowed;
+}
+.tecla {
+  flex-shrink: 0;
+  font-size: 0.65rem;
+  background: #262a35;
+  color: var(--texto-suave);
+  border-radius: 5px;
+  padding: 0.1rem 0.35rem;
 }
 .min-w-0 {
   min-width: 0;

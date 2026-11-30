@@ -9,6 +9,29 @@ export async function usuarios() {
 
 const RAIZ = 'inscripciones'
 
+const titulo = (s) => s.toLowerCase().replace(/(^|\s)(\p{L})/gu, (_, e, l) => e + l.toUpperCase())
+
+/**
+ * Persona que todavía no está en la lista de colaboradores (nuevo ingreso).
+ * Su id sale del nombre, así la misma persona no puede quedar en dos parejas.
+ */
+export function personaNueva(nombre) {
+  const limpio = titulo(String(nombre || '').replace(/\s+/g, ' ').trim()).slice(0, 60)
+  const partes = limpio.split(' ')
+  const apellido = partes.length > 2 ? partes[2] : partes[1] || ''
+  return {
+    id: 'n:' + limpio.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-'),
+    nombre: limpio,
+    nombre_corto: `${partes[0]} ${apellido}`.trim(),
+    iniciales: ((partes[0]?.[0] || '') + (apellido[0] || '')).toUpperCase() || '?',
+    departamento: 'Nuevo ingreso',
+    nuevo: true,
+  }
+}
+
+const persona = (mapa, id, nombre) =>
+  mapa.get(id) || (String(id).startsWith('n:') ? personaNueva(nombre) : { id, nombre: nombre || '?', iniciales: '?', departamento: '' })
+
 /** Escucha las parejas inscritas. Devuelve la función para dejar de escuchar. */
 export function escucharParejas(callback, alFallar) {
   const porId = usuarios().then((l) => new Map(l.map((u) => [u.id, u])))
@@ -22,8 +45,8 @@ export function escucharParejas(callback, alFallar) {
           id,
           ts: p.ts || 0,
           nombre_pareja: p.nombre || '',
-          jugador1: mapa.get(p.u1) || { id: p.u1, nombre: p.n1 || '?', iniciales: '?' },
-          jugador2: mapa.get(p.u2) || { id: p.u2, nombre: p.n2 || '?', iniciales: '?' },
+          jugador1: persona(mapa, p.u1, p.n1),
+          jugador2: persona(mapa, p.u2, p.n2),
         }))
         .sort((a, b) => a.ts - b.ts)
         .map((p, i) => ({ ...p, numero: i + 1 }))

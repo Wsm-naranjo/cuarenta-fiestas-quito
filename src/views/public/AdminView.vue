@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import Swal from 'sweetalert2'
 import CuadroTorneo from '../../components/CuadroTorneo.vue'
 import BuscadorPersona from '../../components/BuscadorPersona.vue'
@@ -294,7 +294,12 @@ async function guardarPareja() {
       await actualizarPareja({ id: f.id, jugador1: f.j1, jugador2: f.j2, nombre_pareja: f.nombre.trim(), numero: actual?.numero })
     }
   }, f.id ? 'Pareja actualizada' : 'Pareja agregada')
-  if (ok) form.value = null
+  if (!ok) return
+  if (f.id) return (form.value = null)
+  // Para cargar muchas parejas seguidas: el formulario queda listo para la siguiente
+  nuevaPareja()
+  await nextTick()
+  document.getElementById('admin-j1')?.focus()
 }
 
 async function borrarPareja(p) {

@@ -23,6 +23,16 @@ const nombrePareja = ref('')
 const enviando = ref(false)
 const error = ref('')
 const recienInscrita = ref(false)
+const campoYo = ref(null)
+const campoCompanero = ref(null)
+const campoNombre = ref(null)
+const enfocar = async (r) => {
+  await nextTick()
+  r.value?.focus()
+}
+// Al elegir a alguien se pasa solo al siguiente campo
+const yoElegido = () => !miPareja.value && enfocar(campoCompanero)
+const companeroElegido = () => enfocar(campoNombre)
 
 /** id de persona → pareja en la que está */
 const parejaDe = computed(() => {
@@ -54,8 +64,10 @@ async function enviar() {
 function otraPersona() {
   yo.value = null
   companero.value = null
+  nombrePareja.value = ''
   recienInscrita.value = false
   error.value = ''
+  enfocar(campoYo)
 }
 
 async function verEnLista() {
@@ -142,7 +154,7 @@ onUnmounted(() => {
             </div>
             <div class="d-flex flex-wrap gap-2">
               <button class="btn btn-quito-gold btn-sm" @click="verEnLista"><i class="bi bi-arrow-down me-1"></i>Verla en la lista</button>
-              <button v-if="!cerradas" class="btn btn-outline-light btn-sm" @click="otraPersona">Inscribir a otra persona</button>
+              <button v-if="!cerradas" class="btn btn-outline-light btn-sm" @click="otraPersona"><i class="bi bi-plus-lg me-1"></i>Inscribir otra pareja</button>
             </div>
           </div>
         </div>
@@ -166,13 +178,15 @@ onUnmounted(() => {
           <div v-if="errorUsuarios" class="alert alert-danger">{{ errorUsuarios }}</div>
           <div class="row g-4">
             <div class="col-lg-6">
-              <BuscadorPersona id="yo" v-model="yo" etiqueta="1. ¿Quién eres?" :usuarios="usuarios" :inscritos="new Map()" />
+              <BuscadorPersona id="yo" ref="campoYo" v-model="yo" etiqueta="1. ¿Quién eres?" :usuarios="usuarios" :inscritos="new Map()" @elegido="yoElegido" />
             </div>
             <div class="col-lg-6">
               <BuscadorPersona
                 v-if="yo"
                 id="companero"
+                ref="campoCompanero"
                 v-model="companero"
+                @elegido="companeroElegido"
                 etiqueta="2. ¿Con quién juegas?"
                 placeholder="Nombre y apellido de tu compañero"
                 :usuarios="usuarios"
@@ -188,17 +202,17 @@ onUnmounted(() => {
 
           <div v-if="yo && companero" class="mt-4">
             <label class="form-label" for="nombre-pareja">Nombre de la pareja <span class="text-soft fw-normal">(opcional)</span></label>
-            <input id="nombre-pareja" v-model="nombrePareja" class="form-control" maxlength="40" placeholder="Ej: Los Chullas" />
+            <input id="nombre-pareja" ref="campoNombre" v-model="nombrePareja" class="form-control" maxlength="40" placeholder="Ej: Los Chullas" />
           </div>
 
           <div v-if="error" class="alert alert-danger mt-3 mb-0">{{ error }}</div>
 
-          <div class="d-flex flex-wrap align-items-center gap-3 mt-4">
-            <button class="btn btn-quito-gold btn-lg flex-grow-1" :disabled="!yo || !companero || enviando">
-              <span v-if="enviando" class="spinner-border spinner-border-sm me-2"></span>Inscribir pareja
-            </button>
-          </div>
-          <p class="small text-soft mt-2 mb-0">Cada persona puede estar en una sola pareja.</p>
+          <button class="btn btn-quito-gold btn-lg w-100 mt-4" :disabled="!yo || !companero || enviando">
+            <span v-if="enviando" class="spinner-border spinner-border-sm me-2"></span>Inscribir pareja
+          </button>
+          <p class="small text-soft mt-2 mb-0">
+            Cada persona puede estar en una sola pareja. <span class="d-none d-md-inline">Usa ↑ ↓ y Enter para elegir rápido.</span>
+          </p>
         </form>
       </section>
 
