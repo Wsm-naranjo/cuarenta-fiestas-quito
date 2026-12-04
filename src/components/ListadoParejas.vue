@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue'
-import { nombrePareja } from '../online/torneo'
+import { nombrePareja, integrantes } from '../online/torneo'
 
 const props = defineProps({
   torneo: { type: Object, required: true },
@@ -41,7 +41,10 @@ const filas = computed(() => {
     <div v-for="f in filas" :key="f.id" class="fila" :class="{ eliminada: !f.enCarrera && !['oro', 'plata', 'bronce'].includes(f.estado.clase) }">
       <span class="pareja">
         <span class="num">{{ f.numero }}</span>
-        <span class="nombre" :title="nombrePareja(torneo, f.id)">{{ nombrePareja(torneo, f.id) }}</span>
+        <span class="quien">
+          <span class="nombre" :title="nombrePareja(torneo, f.id)">{{ nombrePareja(torneo, f.id) }}</span>
+          <span v-if="integrantes(torneo, f.id)" class="integrantes" :title="integrantes(torneo, f.id)">{{ integrantes(torneo, f.id) }}</span>
+        </span>
       </span>
       <span class="n">{{ f.ganados }}</span>
       <span class="est">
@@ -83,6 +86,19 @@ const filas = computed(() => {
   align-items: center;
   gap: 0.5rem;
   min-width: 0;
+}
+.quien {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.integrantes {
+  font-size: 0.75rem;
+  color: var(--texto-suave);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .nombre {
   min-width: 0;

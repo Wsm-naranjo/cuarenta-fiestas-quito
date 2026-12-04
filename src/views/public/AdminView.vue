@@ -22,6 +22,7 @@ import {
   meterPareja,
   actualizarPareja,
   nombrePareja,
+  integrantes,
 } from '../../online/torneo'
 import { escucharLobby, cerrarSala, limpiarAbandonadas } from '../../online/salas'
 
@@ -155,47 +156,59 @@ const totalPartidos = computed(() => {
 const tardias = computed(() => (etapa.value === 'sorteado' ? parejas.value.filter((p) => !torneo.value.parejas[p.id]) : []))
 const hayResultados = computed(() => !!torneo.value?.sorteado && torneo.value.partidos.some((m) => m.g))
 const nombre = (id) => esc(nombrePareja(torneo.value, id))
-const conNumero = (id) => `#${torneo.value.parejas[id]?.numero ?? '?'} ${nombrePareja(torneo.value, id)}`
+const conNumero = (id) => {
+  const quienes = integrantes(torneo.value, id)
+  return `#${torneo.value.parejas[id]?.numero ?? '?'} ${nombrePareja(torneo.value, id)}${quienes ? ` (${quienes})` : ''}`
+}
 
-/** Marcar quién ganó un partido por jugar */
-async function marcar(m) {
-  const html = `
-    <div class="text-start">
-      <p class="mb-2">¿Quién ganó?</p>
-      <label class="d-flex align-items-center gap-2 p-2 rounded border border-secondary mb-2" style="cursor:pointer">
-        <input type="radio" name="g" value="a"> <b>${nombre(m.a)}</b>
-        <input id="pa" type="number" min="0" max="999" placeholder="0" class="form-control form-control-sm ms-auto" style="width:80px">
-      </label>
-      <label class="d-flex align-items-center gap-2 p-2 rounded border border-secondary mb-2" style="cursor:pointer">
-        <input type="radio" name="g" value="b"> <b>${nombre(m.b)}</b>
-        <input id="pb" type="number" min="0" max="999" placeholder="0" class="form-control form-control-sm ms-auto" style="width:80px">
-      </label>
-      <label class="d-flex align-items-center gap-2 small"><input id="wo" type="checkbox"> Ganó por W.O. (la otra pareja no se presentó o se retiró)</label>
-      <p class="small mt-2 mb-0" style="opacity:.6">Opcional: anota las partidas ganadas de cada pareja (por ejemplo 2 y 1). La que pierde queda fuera del torneo.</p>
-    </div>`
-  const res = await Swal.fire({
-    title: m.tercer ? 'Por el 3.er lugar' : torneo.value.final?.id === m.id ? 'Final' : 'Resultado',
-    html,
+/** Título corto de un partido: "Partido 3", "Final" o "Por el 3.er lugar" */
+function tituloPartido(m) {
+  const t = torneo.value
+  if (m.tercer) return 'Por el 3.er lugar'
+  if (t.final?.id === m.id) return 'Final'
+  return `Partido ${t.partidos.filter((x) => !x.tercer).findIndex((x) => x.id === m.id) + 1}`
+}
+
+/** Ventana con una lista de botones grandes. Devuelve el valor tocado o null si se cancela. */
+async function elegir({ titulo, texto, opciones }) {
+  let elegido = null
+  const botones = opciones
+    .map(
+      (o, i) => `
+      <button type="button" class="btn btn-outline-light w-100 text-start px-3 py-2 mb-2 opcion-elegir" data-i="${i}">
+        <span class="d-block fw-bold">${esc(o.titulo)}</span>
+        ${o.detalle ? `<span class="d-block small mt-1" style="opacity:.7">${esc(o.detalle)}</span>` : ''}
+      </button>`,
+    )
+    .join('')
+  await Swal.fire({
+    title: titulo,
+    html: `${texto ? `<p class="mb-3">${texto}</p>` : ''}<div class="text-start" style="max-height:55vh;overflow:auto">${botones}</div>`,
+    showConfirmButton: false,
     showCancelButton: true,
-    confirmButtonText: 'Guardar',
     cancelButtonText: 'Cancelar',
     ...OSCURO,
-    preConfirm: () => {
-      const g = document.querySelector('input[name="g"]:checked')?.value
-      if (!g) {
-        Swal.showValidationMessage('Elige la pareja ganadora')
-        return false
-      }
-      const num = (id) => {
-        const v = document.getElementById(id).value
-        return v === '' ? null : Math.max(0, Math.min(999, Number(v)))
-      }
-      return { g, pa: num('pa'), pb: num('pb'), wo: document.getElementById('wo').checked }
-    },
+    didOpen: (el) =>
+      el.querySelectorAll('.opcion-elegir').forEach((b) =>
+        b.addEventListener('click', () => {
+          elegido = opciones[Number(b.dataset.i)].valor
+          Swal.close()
+        }),
+      ),
   })
-  if (!res.isConfirmed) return
-  const { g, pa, pb, wo } = res.value
-  hacer(() => guardarResultado(m.id, g === 'a' ? m.a : m.b, { pa, pb, wo }), 'Resultado guardado')
+  return elegido
+}
+
+/** Marcar quién ganó: basta con tocar la pareja ganadora */
+async function marcar(m) {
+  const t = torneo.value
+  const ayuda = m.tercer ? 'Toca la pareja que gana el 3.er lugar.' : t.final?.id === m.id ? 'Toca la pareja campeona.' : 'Toca la pareja que ganó. La otra queda fuera del torneo.'
+  const g = await elegir({
+    titulo: '¿Quién ganó?',
+    texto: `<span style="opacity:.75">${tituloPartido(m)} · ${ayuda}<br>Si te equivocas, lo deshaces en "Jugados".</span>`,
+    opciones: [m.a, m.b].map((id) => ({ valor: id, titulo: conNumero(id) })),
+  })
+  if (g) hacer(() => guardarResultado(m.id, g, { pa: null, pb: null, wo: false }), `Ganó ${nombrePareja(t, g)}`)
 }
 
 /** Deshacer el resultado de un partido jugado */
@@ -210,37 +223,35 @@ async function deshacer(m) {
   if (ok) hacer(() => deshacerResultado(m.id), 'Resultado borrado')
 }
 
-/** Cambiar el rival de una pareja que tiene un partido por jugar */
+/** Cambiar rival en dos pasos: a quién se le busca otro rival y contra quién juega ahora */
 async function cambiarRivales(m) {
   const t = torneo.value
-  const otras = {}
+  const quien = await elegir({
+    titulo: 'Cambiar rival',
+    texto: `${tituloPartido(m)}: <b>${nombre(m.a)}</b> contra <b>${nombre(m.b)}</b>.<br><span style="opacity:.75">¿A qué pareja le buscamos otro rival?</span>`,
+    opciones: [m.a, m.b].map((id) => ({ valor: id, titulo: conNumero(id) })),
+  })
+  if (!quien) return
+  const sale = quien === m.a ? m.b : m.a
+  const opciones = t.esperando.map((c) => ({
+    valor: c,
+    titulo: conNumero(c),
+    detalle: `Está esperando rival. #${t.parejas[sale]?.numero} se queda esperando.`,
+  }))
   pendientes.value.forEach((p) => {
     if (p.id === m.id || p.tercer) return
-    otras[p.a] = `${conNumero(p.a)} (juega con #${t.parejas[p.b]?.numero})`
-    otras[p.b] = `${conNumero(p.b)} (juega con #${t.parejas[p.a]?.numero})`
+    ;[
+      [p.a, p.b],
+      [p.b, p.a],
+    ].forEach(([c, su]) => opciones.push({ valor: c, titulo: conNumero(c), detalle: `Iba a jugar contra #${t.parejas[su]?.numero}. A cambio, #${t.parejas[sale]?.numero} juega contra #${t.parejas[su]?.numero}.` }))
   })
-  t.esperando.forEach((id) => (otras[id] = `${conNumero(id)} (espera rival)`))
-  if (!Object.keys(otras).length) return Swal.fire({ icon: 'info', title: 'No hay con quién cambiar', text: 'No hay otras parejas por jugar ni esperando rival.', ...OSCURO })
-  const opcion = (v, txt) => `<option value="${esc(v)}">${esc(txt)}</option>`
-  const r = await Swal.fire({
-    title: 'Cambiar rivales',
-    html: `
-      <div class="text-start">
-        <label class="small mb-1" for="quien">Pareja que cambia de partido</label>
-        <select id="quien" class="form-select mb-3">${opcion(m.a, conNumero(m.a))}${opcion(m.b, conNumero(m.b))}</select>
-        <label class="small mb-1" for="con">Cambia su lugar con</label>
-        <select id="con" class="form-select">${Object.entries(otras)
-          .map(([v, txt]) => opcion(v, txt))
-          .join('')}</select>
-        <p class="small mt-2 mb-0" style="opacity:.7">Por ejemplo, si dos parejas no pueden enfrentarse o una no puede jugar en este momento.</p>
-      </div>`,
-    showCancelButton: true,
-    confirmButtonText: 'Cambiar',
-    cancelButtonText: 'Cancelar',
-    ...OSCURO,
-    preConfirm: () => ({ x: document.getElementById('quien').value, y: document.getElementById('con').value }),
+  if (!opciones.length) return Swal.fire({ icon: 'info', title: 'No hay con quién cambiar', text: 'No hay otras parejas por jugar ni esperando rival.', ...OSCURO })
+  const nuevo = await elegir({
+    titulo: 'Nuevo rival',
+    texto: `¿Contra quién juega ahora <b>${nombre(quien)}</b>?`,
+    opciones,
   })
-  if (r.isConfirmed) hacer(() => cambiarRival(r.value.x, r.value.y), 'Rivales cambiados')
+  if (nuevo) hacer(() => cambiarRival(sale, nuevo), `${nombrePareja(t, quien)} ahora juega contra ${nombrePareja(t, nuevo)}`)
 }
 
 async function quitar(m) {
@@ -528,7 +539,10 @@ const enlacePublico = computed(() => location.href.split('#')[0] + '#/40-Prolipa
                 <p class="small text-soft">Juegan con la próxima pareja que gane. Si quieres, arma el partido tú.</p>
                 <div v-for="id in torneo.esperando" :key="id" class="item">
                   <span class="num">{{ torneo.parejas[id]?.numero }}</span>
-                  <span class="flex-grow-1 min-w-0 text-truncate">{{ nombrePareja(torneo, id) }}</span>
+                  <span class="flex-grow-1 min-w-0">
+                    <span class="d-block text-truncate">{{ nombrePareja(torneo, id) }}</span>
+                    <span v-if="integrantes(torneo, id)" class="d-block small text-soft text-truncate">{{ integrantes(torneo, id) }}</span>
+                  </span>
                   <span class="small text-soft text-nowrap">{{ torneo.jugados[id] || 0 }} jugados</span>
                   <button class="btn btn-sm btn-outline-danger" :disabled="ocupado" @click="retirar(id)">Retirar</button>
                 </div>

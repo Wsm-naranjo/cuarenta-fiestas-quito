@@ -2,7 +2,7 @@
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import PartidoCard from '../../components/PartidoCard.vue'
 import ListadoParejas from '../../components/ListadoParejas.vue'
-import { escucharTorneo, nombrePareja } from '../../online/torneo'
+import { escucharTorneo, nombrePareja, integrantes } from '../../online/torneo'
 import { escucharParejas } from '../../online/inscripciones'
 
 const torneo = ref(null)
@@ -61,6 +61,7 @@ onUnmounted(() => offs.forEach((f) => f?.()))
           <div class="min-w-0">
             <div class="etiqueta">Campeones</div>
             <div class="nombre">{{ torneo.campeon ? nombrePareja(torneo, torneo.campeon) : 'Se juega la final' }}</div>
+            <div v-if="integrantes(torneo, torneo.campeon)" class="quienes">{{ integrantes(torneo, torneo.campeon) }}</div>
           </div>
         </div>
         <div class="lugar segundo">
@@ -68,6 +69,7 @@ onUnmounted(() => offs.forEach((f) => f?.()))
           <div class="min-w-0">
             <div class="etiqueta">2.º lugar</div>
             <div class="nombre">{{ torneo.subcampeon ? nombrePareja(torneo, torneo.subcampeon) : 'Por definir' }}</div>
+            <div v-if="integrantes(torneo, torneo.subcampeon)" class="quienes">{{ integrantes(torneo, torneo.subcampeon) }}</div>
           </div>
         </div>
         <div class="lugar tercero">
@@ -75,6 +77,7 @@ onUnmounted(() => offs.forEach((f) => f?.()))
           <div class="min-w-0">
             <div class="etiqueta">3.er lugar</div>
             <div class="nombre">{{ torneo.tercero ? nombrePareja(torneo, torneo.tercero) : 'Por jugarse' }}</div>
+            <div v-if="integrantes(torneo, torneo.tercero)" class="quienes">{{ integrantes(torneo, torneo.tercero) }}</div>
           </div>
         </div>
       </div>
@@ -97,7 +100,7 @@ onUnmounted(() => offs.forEach((f) => f?.()))
             <h2 class="h6 mb-2"><i class="bi bi-hourglass-split text-quito-gold me-2"></i>Esperando rival</h2>
             <p class="small text-soft mb-2">Juegan contra la próxima pareja que gane.</p>
             <div class="d-flex flex-wrap gap-2">
-              <span v-for="id in torneo.esperando" :key="id" class="chip">#{{ torneo.parejas[id]?.numero }} {{ nombrePareja(torneo, id) }}</span>
+              <span v-for="id in torneo.esperando" :key="id" class="chip">#{{ torneo.parejas[id]?.numero }} {{ nombrePareja(torneo, id) }}<template v-if="integrantes(torneo, id)"> ({{ integrantes(torneo, id) }})</template></span>
             </div>
           </div>
           <div v-if="jugados.length" class="panel">
@@ -158,6 +161,13 @@ onUnmounted(() => offs.forEach((f) => f?.()))
   font-family: var(--fuente-titulos);
   font-weight: 700;
   font-size: 1.05rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.quienes {
+  font-size: 0.8rem;
+  color: var(--texto-suave);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

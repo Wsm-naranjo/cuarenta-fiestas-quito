@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue'
-import { nombrePareja } from '../online/torneo'
+import { nombrePareja, integrantes } from '../online/torneo'
 
 const props = defineProps({
   torneo: { type: Object, required: true },
@@ -38,7 +38,10 @@ function marcador(lado) {
       :class="{ ganador: partido.g === partido[lado], perdedor: partido.g && partido.g !== partido[lado] }"
     >
       <span v-if="numero(partido[lado])" class="num">{{ numero(partido[lado]) }}</span>
-      <span class="nombre" :title="nombrePareja(torneo, partido[lado])">{{ nombrePareja(torneo, partido[lado]) }}</span>
+      <span class="quien">
+        <span class="nombre" :title="nombrePareja(torneo, partido[lado])">{{ nombrePareja(torneo, partido[lado]) }}</span>
+        <span v-if="integrantes(torneo, partido[lado])" class="integrantes" :title="integrantes(torneo, partido[lado])">{{ integrantes(torneo, partido[lado]) }}</span>
+      </span>
       <i v-if="partido.g === partido[lado]" class="bi bi-check-circle-fill marca"></i>
       <span class="pts">{{ marcador(lado) }}</span>
     </div>
@@ -96,12 +99,23 @@ function marcador(lado) {
 .fila + .fila {
   border-top: 1px solid var(--borde);
 }
-.nombre {
+.quien {
   flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.nombre,
+.integrantes {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.integrantes {
+  font-size: 0.75rem;
+  font-weight: 400;
+  color: var(--texto-suave);
 }
 .pts {
   font-family: var(--fuente-titulos);

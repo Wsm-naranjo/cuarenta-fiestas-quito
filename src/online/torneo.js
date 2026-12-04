@@ -53,6 +53,12 @@ export function nombrePareja(t, id) {
   return p.nombre || `${p.n1} y ${p.n2}`
 }
 
+/** Quiénes juegan en la pareja, solo cuando la pareja tiene un nombre propio (si no, ya se ve en el nombre) */
+export function integrantes(t, id) {
+  const p = t?.parejas?.[id]
+  return p?.nombre ? `${p.n1} y ${p.n2}` : ''
+}
+
 /**
  * Cambia el torneo en una transacción. fn(datos, existe) cambia `datos` y devuelve
  * un texto de error, o null si todo bien. Si devuelve 'BORRAR', se borra el torneo.
