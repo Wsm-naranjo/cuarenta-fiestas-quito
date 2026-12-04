@@ -21,7 +21,7 @@ const activo = (e) => (e.exacto ? route.path === e.to || route.path === e.to + '
   <div class="app" :class="{ 'en-juego': enJuego }">
     <header class="barra-superior">
       <div class="franja" aria-hidden="true"></div>
-      <nav class="contenido-barra" aria-label="Principal">
+      <nav class="contenido-barra" :class="{ ancha: route.name === 'Admin' }" aria-label="Principal">
         <router-link to="/40-Prolipa" class="marca" aria-label="Cuarenta Prolipa, inicio">
           <span class="marca-carta">40</span>
           <span class="marca-texto">
@@ -101,6 +101,9 @@ const activo = (e) => (e.exacto ? route.path === e.to || route.path === e.to + '
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
+}
+.contenido-barra.ancha {
+  max-width: none;
 }
 .marca {
   display: flex;

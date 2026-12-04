@@ -1,6 +1,6 @@
 <template>
   <div class="public-layout">
-    <div class="contenedor" :class="{ ancho: $route.name === 'PublicSala' }">
+    <div class="contenedor" :class="{ ancho: ['PublicSala', 'Admin'].includes($route.name) }">
       <router-view v-slot="{ Component }">
         <transition name="fade" mode="out-in">
           <component :is="Component" :key="$route.fullPath" />

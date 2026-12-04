@@ -519,11 +519,11 @@ const enlacePublico = computed(() => location.href.split('#')[0] + '#/40-Prolipa
           </div>
 
           <div class="row g-3">
-            <div class="col-lg-6">
+            <div class="col-lg-7 col-xxl-8">
               <div class="panel mb-3">
                 <h2 class="h6 mb-3"><i class="bi bi-play-circle text-quito-gold me-2"></i>Por jugar ({{ pendientes.length }})</h2>
                 <p v-if="!pendientes.length" class="small text-soft mb-0">{{ torneo.terminado ? 'Ya se jugaron todos los partidos.' : 'No hay partidos armados.' }}</p>
-                <div class="d-grid gap-2">
+                <div class="rejilla-partidos">
                   <PartidoCard v-for="m in pendientes" :key="m.id" :torneo="torneo" :partido="m">
                     <button class="btn btn-sm btn-quito-gold" :disabled="ocupado" @click="marcar(m)"><i class="bi bi-hand-index me-1"></i>Marcar ganador</button>
                     <template v-if="!m.tercer">
@@ -554,7 +554,7 @@ const enlacePublico = computed(() => location.href.split('#')[0] + '#/40-Prolipa
 
               <div v-if="jugadosLista.length" class="panel">
                 <h2 class="h6 mb-3"><i class="bi bi-check2-square text-quito-gold me-2"></i>Jugados ({{ jugadosLista.length }})</h2>
-                <div class="d-grid gap-2">
+                <div class="rejilla-partidos">
                   <PartidoCard v-for="m in jugadosLista" :key="m.id" :torneo="torneo" :partido="m">
                     <button class="btn btn-sm btn-outline-light" :disabled="ocupado" @click="deshacer(m)"><i class="bi bi-arrow-counterclockwise me-1"></i>Deshacer</button>
                   </PartidoCard>
@@ -562,7 +562,7 @@ const enlacePublico = computed(() => location.href.split('#')[0] + '#/40-Prolipa
               </div>
             </div>
 
-            <div class="col-lg-6">
+            <div class="col-lg-5 col-xxl-4">
               <div class="panel">
                 <h2 class="h6 mb-3"><i class="bi bi-list-ol text-quito-gold me-2"></i>Listado general</h2>
                 <ListadoParejas :torneo="torneo" />
@@ -644,6 +644,13 @@ const enlacePublico = computed(() => location.href.split('#')[0] + '#/40-Prolipa
 </template>
 
 <style scoped>
+/* Los partidos se acomodan en varias columnas cuando hay espacio */
+.rejilla-partidos {
+  display: grid;
+  gap: 0.6rem;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+  align-items: start;
+}
 .login {
   max-width: 440px;
 }
