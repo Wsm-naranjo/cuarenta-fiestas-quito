@@ -1,7 +1,8 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import Swal from 'sweetalert2'
-import CuadroTorneo from '../../components/CuadroTorneo.vue'
+import PartidoCard from '../../components/PartidoCard.vue'
+import ListadoParejas from '../../components/ListadoParejas.vue'
 import BuscadorPersona from '../../components/BuscadorPersona.vue'
 import { escucharSesion, entrar, salir } from '../../online/admin'
 import { usuarios as cargarUsuarios, escucharParejas, inscribir, editarPareja, borrarInscripcion } from '../../online/inscripciones'
@@ -13,12 +14,16 @@ import {
   reiniciarTorneo,
   cerrarInscripciones,
   abrirInscripciones,
-  ponerEnLugar,
+  cambiarRival,
+  armarAMano,
+  quitarPartidoPendiente,
+  emparejarAhora,
+  retirarPareja,
+  meterPareja,
   actualizarPareja,
   nombrePareja,
 } from '../../online/torneo'
 import { escucharLobby, cerrarSala, limpiarAbandonadas } from '../../online/salas'
-import { tamano, dependientes, cambiarLugar, todosLosPartidos, BYE, TERCER } from '../../torneo/cuadro'
 
 const OSCURO = { background: '#1a1c22', color: '#fff', confirmButtonColor: '#003da5' }
 
@@ -32,7 +37,6 @@ const usuarios = ref([])
 const lobby = ref({ espera: [], jugando: [], jugadores: 0 })
 const ocupado = ref(false)
 const pestana = ref('torneo')
-const modo = ref('resultados') // resultados | organizar
 const offs = []
 
 onMounted(() => {
@@ -95,29 +99,27 @@ const nombreDe = (p) => `${p.jugador1.nombre} y ${p.jugador2.nombre}`
 
 /* ---------- Etapas ---------- */
 const etapa = computed(() => (!torneo.value ? 'abiertas' : torneo.value.sorteado ? 'sorteado' : 'cerradas'))
-const info = computed(() => (parejas.value.length >= 2 ? tamano(parejas.value.length) : null))
 const enCuadro = (id) => !!torneo.value?.sorteado && !!torneo.value.parejas[id]
 
 async function sortear() {
   const n = parejas.value.length
-  const { tamano: t, pases } = info.value
   const ok = await confirmar({
     icon: 'question',
-    title: etapa.value === 'sorteado' ? '¿Volver a sortear?' : '¿Sortear y comenzar el torneo?',
+    title: etapa.value === 'sorteado' ? '¿Volver a sortear los partidos?' : '¿Comenzar el torneo?',
     html:
-      `<p>${n} parejas · cuadro de ${t}.</p>` +
-      (pases ? `<p><b>${pases}</b> pareja(s) sacan <b>pase libre</b> a la 2.ª ronda por sorteo (las parejas no son potencia de 2).</p>` : '') +
-      '<p class="small">Las inscripciones quedan cerradas. Después puedes acomodar el cuadro a mano en "Organizar cuadro".</p>',
-    confirmButtonText: 'Sortear',
+      `<p><b>${n}</b> parejas. Se arman al azar los primeros ${Math.floor(n / 2)} partidos.</p>` +
+      (n % 2 ? '<p class="small">Como son impares, una pareja espera y juega contra la primera que gane. Nadie pasa sin jugar.</p>' : '') +
+      '<p class="small">Las inscripciones quedan cerradas. La que pierde queda fuera; la que gana espera a su siguiente rival.</p>',
+    confirmButtonText: 'Comenzar',
   })
-  if (ok) hacer(() => comenzarTorneo(parejas.value), 'Sorteo hecho')
+  if (ok) hacer(() => comenzarTorneo(parejas.value), 'Torneo comenzado')
 }
 
 async function cerrar() {
   const ok = await confirmar({
     icon: 'question',
     title: '¿Cerrar inscripciones?',
-    text: 'Nadie más podrá inscribirse desde la página. Tú sí puedes agregar, editar o borrar parejas. El sorteo lo haces cuando quieras.',
+    text: 'Nadie más podrá inscribirse desde la página. Tú sí puedes agregar, editar o borrar parejas. El torneo lo comienzas cuando quieras.',
     confirmButtonText: 'Cerrar inscripciones',
   })
   if (ok) hacer(cerrarInscripciones, 'Inscripciones cerradas')
@@ -128,7 +130,7 @@ async function reiniciar() {
   const r = await Swal.fire({
     icon: 'warning',
     title: '¿Reiniciar el torneo?',
-    html: 'Se borra el cuadro y <b>todos los resultados</b>. Las parejas inscritas se mantienen y se vuelven a abrir las inscripciones.',
+    html: 'Se borran los partidos y <b>todos los resultados</b>. Las parejas inscritas se mantienen y se vuelven a abrir las inscripciones.',
     input: 'text',
     inputPlaceholder: 'Escribe REINICIAR',
     showCancelButton: true,
@@ -141,43 +143,43 @@ async function reiniciar() {
   if (r.isConfirmed) hacer(reiniciarTorneo, 'Torneo reiniciado')
 }
 
-/* ---------- Torneo sorteado: resultados ---------- */
-const partidos = computed(() => (torneo.value?.sorteado ? todosLosPartidos(torneo.value) : []))
-const jugados = computed(() => partidos.value.filter((p) => p.listo && p.resultado).length)
-const totalPartidos = computed(() => partidos.value.filter((p) => !p.pase).length)
-const tardias = computed(() => (etapa.value === 'sorteado' ? parejas.value.filter((p) => !torneo.value.parejas[p.id]) : []))
-const hayResultados = computed(() => !!torneo.value && Object.keys(torneo.value.resultados).length > 0)
-const pasesLibres = computed(() => (torneo.value?.primera || []).flat().filter((x) => x === BYE).length)
-
-async function elegir(p) {
+/* ---------- Torneo en curso ---------- */
+const pendientes = computed(() => (torneo.value?.sorteado ? torneo.value.partidos.filter((m) => !m.g) : []))
+const jugadosLista = computed(() => (torneo.value?.sorteado ? torneo.value.partidos.filter((m) => m.g).sort((x, y) => (y.tf || 0) - (x.tf || 0)) : []))
+const totalPartidos = computed(() => {
   const t = torneo.value
-  const na = esc(nombrePareja(t, p.a))
-  const nb = esc(nombrePareja(t, p.b))
-  const r = p.resultado
+  if (!t?.sorteado) return 0
+  const enJuego = Object.keys(t.parejas).length - Object.keys(t.datos.retiradas || {}).length
+  return Math.max(0, enJuego - 1) + (t.partidos.some((m) => m.tercer) ? 1 : 0)
+})
+const tardias = computed(() => (etapa.value === 'sorteado' ? parejas.value.filter((p) => !torneo.value.parejas[p.id]) : []))
+const hayResultados = computed(() => !!torneo.value?.sorteado && torneo.value.partidos.some((m) => m.g))
+const nombre = (id) => esc(nombrePareja(torneo.value, id))
+const conNumero = (id) => `#${torneo.value.parejas[id]?.numero ?? '?'} ${nombrePareja(torneo.value, id)}`
+
+/** Marcar quién ganó un partido por jugar */
+async function marcar(m) {
   const html = `
     <div class="text-start">
       <p class="mb-2">¿Quién ganó?</p>
       <label class="d-flex align-items-center gap-2 p-2 rounded border border-secondary mb-2" style="cursor:pointer">
-        <input type="radio" name="g" value="a" ${r?.g === p.a ? 'checked' : ''}> <b>${na}</b>
-        <input id="pa" type="number" min="0" max="999" placeholder="0" class="form-control form-control-sm ms-auto" style="width:80px" value="${r?.pa ?? ''}">
+        <input type="radio" name="g" value="a"> <b>${nombre(m.a)}</b>
+        <input id="pa" type="number" min="0" max="999" placeholder="0" class="form-control form-control-sm ms-auto" style="width:80px">
       </label>
       <label class="d-flex align-items-center gap-2 p-2 rounded border border-secondary mb-2" style="cursor:pointer">
-        <input type="radio" name="g" value="b" ${r?.g === p.b ? 'checked' : ''}> <b>${nb}</b>
-        <input id="pb" type="number" min="0" max="999" placeholder="0" class="form-control form-control-sm ms-auto" style="width:80px" value="${r?.pb ?? ''}">
+        <input type="radio" name="g" value="b"> <b>${nombre(m.b)}</b>
+        <input id="pb" type="number" min="0" max="999" placeholder="0" class="form-control form-control-sm ms-auto" style="width:80px">
       </label>
-      <label class="d-flex align-items-center gap-2 small"><input id="wo" type="checkbox" ${r?.wo ? 'checked' : ''}> Ganó por W.O. (la otra pareja no se presentó o se retiró)</label>
-      <p class="small mt-2 mb-0" style="opacity:.6">Opcional: anota las partidas ganadas de cada pareja (por ejemplo 2 y 1).</p>
+      <label class="d-flex align-items-center gap-2 small"><input id="wo" type="checkbox"> Ganó por W.O. (la otra pareja no se presentó o se retiró)</label>
+      <p class="small mt-2 mb-0" style="opacity:.6">Opcional: anota las partidas ganadas de cada pareja (por ejemplo 2 y 1). La que pierde queda fuera del torneo.</p>
     </div>`
   const res = await Swal.fire({
-    title: p.ronda === TERCER ? 'Tercer lugar' : t.rondas[p.ronda].nombre,
+    title: m.tercer ? 'Por el 3.er lugar' : torneo.value.final?.id === m.id ? 'Final' : 'Resultado',
     html,
     showCancelButton: true,
-    showDenyButton: !!r,
     confirmButtonText: 'Guardar',
-    denyButtonText: 'Deshacer resultado',
     cancelButtonText: 'Cancelar',
     ...OSCURO,
-    denyButtonColor: '#e4002b',
     preConfirm: () => {
       const g = document.querySelector('input[name="g"]:checked')?.value
       if (!g) {
@@ -191,82 +193,119 @@ async function elegir(p) {
       return { g, pa: num('pa'), pb: num('pb'), wo: document.getElementById('wo').checked }
     },
   })
-  if (res.isConfirmed) {
-    const { g, pa, pb, wo } = res.value
-    const ganador = g === 'a' ? p.a : p.b
-    // Si cambia el ganador, los partidos siguientes que ya se jugaron con el otro quedan sin efecto
-    const dep = r && r.g !== ganador ? dependientes(t.primera, t.resultados, p.key) : []
-    if (dep.length) {
-      const ok = await confirmar({
-        icon: 'warning',
-        title: 'Cambia el cuadro',
-        text: `Hay ${dep.length} resultado(s) más adelante que se jugaron con la otra pareja. Se borrarán.`,
-        confirmButtonText: 'Sí, cambiar',
-      })
-      if (!ok) return
-      await hacer(() => deshacerResultado('__ninguno__', dep))
-    }
-    hacer(() => guardarResultado(p, ganador, { pa, pb, wo }), 'Resultado guardado')
-  } else if (res.isDenied) {
-    const dep = dependientes(t.primera, t.resultados, p.key)
-    if (dep.length) {
-      const ok = await confirmar({
-        icon: 'warning',
-        title: '¿Deshacer?',
-        text: `También se borrarán ${dep.length} resultado(s) de rondas siguientes que dependen de este partido.`,
-        confirmButtonText: 'Sí, deshacer',
-        confirmButtonColor: '#e4002b',
-      })
-      if (!ok) return
-    }
-    hacer(() => deshacerResultado(p.key, dep), 'Resultado borrado')
-  }
+  if (!res.isConfirmed) return
+  const { g, pa, pb, wo } = res.value
+  hacer(() => guardarResultado(m.id, g === 'a' ? m.a : m.b, { pa, pb, wo }), 'Resultado guardado')
 }
 
-/* ---------- Torneo sorteado: organizar el cuadro a mano ---------- */
-async function lugar({ indice, lado, id }) {
-  const t = torneo.value
-  const actual = id === BYE ? 'Pase libre' : nombrePareja(t, id)
-  const dentro = {}
-  const fuera = {}
-  t.primera.forEach((partido, i) =>
-    partido.forEach((x, k) => {
-      if (x === BYE || x === id) return
-      dentro[x] = `#${t.parejas[x]?.numero ?? '?'} ${nombrePareja(t, x)} (partido ${i + 1}${k === 0 ? 'A' : 'B'})`
-    }),
-  )
-  tardias.value.forEach((p) => (fuera[p.id] = `#${p.numero} ${nombreDe(p)}`))
-  const opciones = {}
-  if (id !== BYE) opciones[BYE] = 'Pase libre (deja el lugar vacío; la pareja sale del cuadro)'
-  if (Object.keys(fuera).length) opciones['Meter una pareja que está fuera del cuadro'] = fuera
-  if (Object.keys(dentro).length) opciones['Intercambiar con una pareja del cuadro'] = dentro
+/** Deshacer el resultado de un partido jugado */
+async function deshacer(m) {
+  const ok = await confirmar({
+    icon: 'warning',
+    title: '¿Deshacer el resultado?',
+    html: `<b>${nombre(m.a)}</b> vs <b>${nombre(m.b)}</b> vuelve a quedar por jugar y <b>${nombre(m.g === m.a ? m.b : m.a)}</b> vuelve al torneo.`,
+    confirmButtonText: 'Sí, deshacer',
+    confirmButtonColor: '#e4002b',
+  })
+  if (ok) hacer(() => deshacerResultado(m.id), 'Resultado borrado')
+}
 
+/** Cambiar el rival de una pareja que tiene un partido por jugar */
+async function cambiarRivales(m) {
+  const t = torneo.value
+  const otras = {}
+  pendientes.value.forEach((p) => {
+    if (p.id === m.id || p.tercer) return
+    otras[p.a] = `${conNumero(p.a)} (juega con #${t.parejas[p.b]?.numero})`
+    otras[p.b] = `${conNumero(p.b)} (juega con #${t.parejas[p.a]?.numero})`
+  })
+  t.esperando.forEach((id) => (otras[id] = `${conNumero(id)} (espera rival)`))
+  if (!Object.keys(otras).length) return Swal.fire({ icon: 'info', title: 'No hay con quién cambiar', text: 'No hay otras parejas por jugar ni esperando rival.', ...OSCURO })
+  const opcion = (v, txt) => `<option value="${esc(v)}">${esc(txt)}</option>`
   const r = await Swal.fire({
-    title: `Partido ${indice + 1} · lugar ${lado === 'a' ? 'A' : 'B'}`,
-    html: `<p class="mb-1">Ahora: <b>${esc(actual)}</b></p><p class="small" style="opacity:.7">¿Qué pareja va en este lugar?</p>`,
-    input: 'select',
-    inputOptions: opciones,
-    inputPlaceholder: 'Elige…',
+    title: 'Cambiar rivales',
+    html: `
+      <div class="text-start">
+        <label class="small mb-1" for="quien">Pareja que cambia de partido</label>
+        <select id="quien" class="form-select mb-3">${opcion(m.a, conNumero(m.a))}${opcion(m.b, conNumero(m.b))}</select>
+        <label class="small mb-1" for="con">Cambia su lugar con</label>
+        <select id="con" class="form-select">${Object.entries(otras)
+          .map(([v, txt]) => opcion(v, txt))
+          .join('')}</select>
+        <p class="small mt-2 mb-0" style="opacity:.7">Por ejemplo, si dos parejas no pueden enfrentarse o una no puede jugar en este momento.</p>
+      </div>`,
     showCancelButton: true,
-    confirmButtonText: 'Continuar',
+    confirmButtonText: 'Cambiar',
     cancelButtonText: 'Cancelar',
     ...OSCURO,
-    inputValidator: (v) => (!v ? 'Elige una opción' : undefined),
+    preConfirm: () => ({ x: document.getElementById('quien').value, y: document.getElementById('con').value }),
   })
-  if (!r.isConfirmed) return
-  const nuevo = r.value
-  const c = cambiarLugar(t.primera, t.resultados, indice, lado, nuevo)
-  if (c.error) return Swal.fire({ icon: 'error', title: 'No se puede', text: c.error, ...OSCURO })
+  if (r.isConfirmed) hacer(() => cambiarRival(r.value.x, r.value.y), 'Rivales cambiados')
+}
 
-  const avisos = []
-  if (c.sale) avisos.push(`<b>${esc(nombrePareja(t, c.sale))}</b> sale del cuadro (sigue inscrita).`)
-  if (c.invalidos.length) avisos.push(`Se borrarán <b>${c.invalidos.length}</b> resultado(s) ya jugados que dependen de este lugar.`)
-  if (avisos.length) {
-    const ok = await confirmar({ icon: 'warning', title: '¿Hacer el cambio?', html: avisos.map((a) => `<p>${a}</p>`).join(''), confirmButtonText: 'Sí, cambiar' })
-    if (!ok) return
-  }
-  const pareja = parejas.value.find((p) => p.id === nuevo) || null
-  hacer(() => ponerEnLugar(indice, lado, nuevo, pareja), 'Cuadro actualizado')
+async function quitar(m) {
+  const ok = await confirmar({
+    icon: 'question',
+    title: '¿Quitar este partido?',
+    html: `<b>${nombre(m.a)}</b> y <b>${nombre(m.b)}</b> quedan esperando rival. Luego armas el partido a mano o con "Emparejar automático".`,
+    confirmButtonText: 'Quitar partido',
+  })
+  if (ok) hacer(() => quitarPartidoPendiente(m.id), 'Partido quitado')
+}
+
+/** Armar a mano un partido entre dos parejas que esperan rival */
+async function armar() {
+  const t = torneo.value
+  const ops = t.esperando.map((id) => `<option value="${esc(id)}">${esc(conNumero(id))} · ${t.jugados[id] || 0} jugados</option>`).join('')
+  const r = await Swal.fire({
+    title: 'Armar partido',
+    html: `
+      <div class="text-start">
+        <label class="small mb-1" for="pa1">Pareja 1</label><select id="pa1" class="form-select mb-3">${ops}</select>
+        <label class="small mb-1" for="pa2">Pareja 2</label><select id="pa2" class="form-select">${ops}</select>
+      </div>`,
+    didOpen: () => {
+      const b = document.getElementById('pa2')
+      if (b.options.length > 1) b.selectedIndex = 1
+    },
+    showCancelButton: true,
+    confirmButtonText: 'Armar',
+    cancelButtonText: 'Cancelar',
+    ...OSCURO,
+    preConfirm: () => {
+      const a = document.getElementById('pa1').value
+      const b = document.getElementById('pa2').value
+      if (a === b) {
+        Swal.showValidationMessage('Elige dos parejas distintas')
+        return false
+      }
+      return { a, b }
+    },
+  })
+  if (r.isConfirmed) hacer(() => armarAMano(r.value.a, r.value.b), 'Partido armado')
+}
+const emparejar = () => hacer(emparejarAhora, 'Partidos armados')
+
+async function retirar(id) {
+  const ok = await confirmar({
+    icon: 'warning',
+    title: '¿Retirar del torneo?',
+    html: `<b>${nombre(id)}</b> queda fuera (por ejemplo, si se fue o no se presentó).`,
+    confirmButtonText: 'Retirar',
+    confirmButtonColor: '#e4002b',
+  })
+  if (ok) hacer(() => retirarPareja(id), 'Pareja retirada')
+}
+
+/** Mete al torneo una pareja que se inscribió después del comienzo */
+async function meter(p) {
+  const ok = await confirmar({
+    icon: 'question',
+    title: '¿Meter al torneo?',
+    html: `<b>${esc(nombreDe(p))}</b> entra esperando rival y juega con la próxima pareja disponible (las que llevan menos partidos van primero). No se borra nada.`,
+    confirmButtonText: 'Sí, meterla',
+  })
+  if (ok) hacer(() => meterPareja(p), 'Pareja metida al torneo')
 }
 
 /* ---------- Parejas: agregar, editar, borrar ---------- */
@@ -306,8 +345,8 @@ async function borrarPareja(p) {
   if (enCuadro(p.id)) {
     return Swal.fire({
       icon: 'info',
-      title: 'Está en el cuadro',
-      html: `<b>${esc(nombreDe(p))}</b> ya está jugando el torneo. Primero sácala del cuadro en <b>Torneo → Organizar cuadro</b> (ponle "Pase libre" o cámbiala por otra pareja), o márcale W.O. en su partido.`,
+      title: 'Está jugando el torneo',
+      html: `<b>${esc(nombreDe(p))}</b> ya está en el torneo. Si se va, márcale W.O. en su partido o usa <b>Retirar</b> en Torneo → Esperando rival.`,
       ...OSCURO,
     })
   }
@@ -350,7 +389,7 @@ const enlacePublico = computed(() => location.href.split('#')[0] + '#/40-Prolipa
       <div>
         <span class="eyebrow"><i class="bi bi-shield-lock-fill"></i>Solo organizadores</span>
         <h1>Administración del torneo</h1>
-        <p>Inscripciones, sorteo, cuadro, resultados y salas. Lo que cambies aquí se ve al instante en la página pública.</p>
+        <p>Inscripciones, partidos, resultados y salas. Lo que cambies aquí se ve al instante en la página pública.</p>
       </div>
       <div v-if="sesion.usuario" class="d-flex align-items-center gap-2">
         <span class="small text-soft">{{ sesion.usuario.email }}</span>
@@ -403,7 +442,7 @@ const enlacePublico = computed(() => location.href.split('#')[0] + '#/40-Prolipa
 
       <!-- ===== TORNEO ===== -->
       <template v-if="pestana === 'torneo'">
-        <!-- Antes del sorteo -->
+        <!-- Antes de comenzar -->
         <div v-if="etapa !== 'sorteado'" class="row g-4">
           <div class="col-lg-5">
             <div class="panel">
@@ -412,15 +451,14 @@ const enlacePublico = computed(() => location.href.split('#')[0] + '#/40-Prolipa
               </span>
               <div class="grande">{{ parejas.length }}</div>
               <div class="text-soft mb-3">parejas inscritas</div>
-              <p v-if="info" class="small">
-                Cuadro de <b>{{ info.tamano }}</b>.
-                <template v-if="info.pases">Como no es potencia de 2, <b>{{ info.pases }}</b> pareja(s) pasan directo a la 2.ª ronda por sorteo.</template>
-                <template v-else>Todas juegan la 1.ª ronda.</template>
+              <p v-if="parejas.length >= 2" class="small">
+                Se arman al azar <b>{{ Math.floor(parejas.length / 2) }}</b> partidos.
+                <template v-if="parejas.length % 2">Una pareja espera y juega con la primera que gane: nadie pasa sin jugar.</template>
               </p>
-              <p v-else class="small text-warning"><i class="bi bi-info-circle me-1"></i>Se necesitan al menos 2 parejas para sortear.</p>
-              <button class="btn btn-quito-gold w-100 mb-2" :disabled="!info || ocupado" @click="sortear"><i class="bi bi-shuffle me-1"></i>Sortear y comenzar</button>
+              <p v-else class="small text-warning"><i class="bi bi-info-circle me-1"></i>Se necesitan al menos 2 parejas para comenzar.</p>
+              <button class="btn btn-quito-gold w-100 mb-2" :disabled="parejas.length < 2 || ocupado" @click="sortear"><i class="bi bi-play-fill me-1"></i>Comenzar el torneo</button>
               <button v-if="etapa === 'abiertas'" class="btn btn-outline-light w-100 btn-sm mb-2" :disabled="ocupado" @click="cerrar">
-                <i class="bi bi-lock me-1"></i>Cerrar inscripciones (sin sortear)
+                <i class="bi bi-lock me-1"></i>Cerrar inscripciones (sin comenzar)
               </button>
               <button v-else class="btn btn-outline-light w-100 btn-sm mb-2" :disabled="ocupado" @click="abrir"><i class="bi bi-unlock me-1"></i>Volver a abrir inscripciones</button>
               <button class="btn btn-outline-light w-100 btn-sm" @click="pestana = 'parejas'"><i class="bi bi-people me-1"></i>Agregar, editar o borrar parejas</button>
@@ -428,61 +466,94 @@ const enlacePublico = computed(() => location.href.split('#')[0] + '#/40-Prolipa
           </div>
           <div class="col-lg-7">
             <div class="panel pasos">
-              <h2 class="h6 mb-3">Cómo se organiza el torneo</h2>
+              <h2 class="h6 mb-3">Cómo funciona el torneo</h2>
               <ol class="small mb-0">
                 <li><b>Inscripciones:</b> la gente se inscribe sola. En <b>Parejas</b> puedes agregar, corregir o borrar.</li>
-                <li><b>Cerrar:</b> cuando ya no se acepten más parejas (opcional: el sorteo también las cierra).</li>
-                <li><b>Sortear:</b> se arma el cuadro al azar. Si las parejas no son 2, 4, 8, 16, 32…, algunas pasan directo a la 2.ª ronda (<b>pase libre</b>).</li>
-                <li><b>Organizar cuadro:</b> si algo no te gusta, mueve parejas a mano, mete una que llegó tarde en un pase libre o reemplaza una que se retiró.</li>
-                <li><b>Resultados:</b> toca cada partido para marcar quién ganó, los puntos o un W.O.</li>
+                <li><b>Comenzar:</b> se arman al azar los primeros partidos con todas las parejas.</li>
+                <li><b>Eliminación:</b> la pareja que pierde queda fuera. La que gana espera a su siguiente rival.</li>
+                <li><b>Siguientes partidos:</b> se arman solos; juegan primero las que llevan menos partidos, así nadie avanza sin jugar.</li>
+                <li><b>Cambios:</b> puedes cambiar rivales de un partido por jugar, armar partidos a mano o meter parejas que lleguen tarde.</li>
+                <li><b>Podio:</b> al final quedan 1.º, 2.º y 3.er lugar.</li>
               </ol>
             </div>
           </div>
         </div>
 
-        <!-- Torneo sorteado -->
+        <!-- Torneo en curso -->
         <template v-else>
           <div class="resumen panel mb-3">
             <div>
               <span class="chip" :class="torneo.terminado ? 'chip-gold' : ''">{{ torneo.terminado ? 'Torneo terminado' : 'Torneo en curso' }}</span>
               <div class="mt-2">
-                <b>{{ Object.keys(torneo.parejas).length }}</b> parejas en el cuadro · <b>{{ jugados }}</b> de {{ totalPartidos }} partidos jugados
-                <template v-if="pasesLibres"> · {{ pasesLibres }} pase(s) libre(s)</template>
+                <b>{{ torneo.activas.length }}</b> pareja(s) siguen en carrera · <b>{{ jugadosLista.length }}</b> de {{ totalPartidos }} partidos jugados
               </div>
               <div v-if="torneo.campeon" class="mt-1 campeon"><i class="bi bi-trophy-fill me-1"></i>Campeones: {{ nombrePareja(torneo, torneo.campeon) }}</div>
-              <div v-if="torneo.tercero" class="small text-soft"><i class="bi bi-award me-1"></i>Tercer lugar: {{ nombrePareja(torneo, torneo.tercero) }}</div>
+              <div v-if="torneo.subcampeon" class="small text-soft">2.º lugar: {{ nombrePareja(torneo, torneo.subcampeon) }}</div>
+              <div v-if="torneo.tercero" class="small text-soft">3.er lugar: {{ nombrePareja(torneo, torneo.tercero) }}</div>
             </div>
             <div class="d-flex flex-wrap gap-2">
               <a :href="enlacePublico" target="_blank" class="btn btn-sm btn-outline-light"><i class="bi bi-box-arrow-up-right me-1"></i>Ver página pública</a>
-              <button v-if="!hayResultados" class="btn btn-sm btn-outline-light" :disabled="ocupado || !info" @click="sortear"><i class="bi bi-shuffle me-1"></i>Volver a sortear</button>
+              <button v-if="!hayResultados" class="btn btn-sm btn-outline-light" :disabled="ocupado" @click="sortear"><i class="bi bi-shuffle me-1"></i>Volver a sortear</button>
               <button class="btn btn-sm btn-outline-danger" :disabled="ocupado" @click="reiniciar"><i class="bi bi-arrow-counterclockwise me-1"></i>Reiniciar torneo</button>
             </div>
           </div>
 
           <div v-if="tardias.length" class="alert alert-warning py-2 small">
-            <i class="bi bi-exclamation-triangle me-1"></i>{{ tardias.length }} pareja(s) inscritas no están en el cuadro:
-            {{ tardias.map(nombreDe).join(' · ') }}.
-            <template v-if="!hayResultados"> Usa "Volver a sortear" o</template>
-            <template v-else> Puedes</template>
-            meterlas en un pase libre o en lugar de otra con <b>Organizar cuadro</b>.
-          </div>
-
-          <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
-            <div class="btn-group btn-group-sm" role="group">
-              <button class="btn" :class="modo === 'resultados' ? 'btn-quito-gold' : 'btn-outline-light'" @click="modo = 'resultados'">
-                <i class="bi bi-check2-square me-1"></i>Resultados
-              </button>
-              <button class="btn" :class="modo === 'organizar' ? 'btn-quito-gold' : 'btn-outline-light'" @click="modo = 'organizar'">
-                <i class="bi bi-arrow-left-right me-1"></i>Organizar cuadro
+            <div class="mb-2"><i class="bi bi-exclamation-triangle me-1"></i>{{ tardias.length }} pareja(s) se inscribieron después de comenzar y no están jugando:</div>
+            <div class="d-flex flex-wrap gap-2">
+              <button v-for="p in tardias" :key="p.id" class="btn btn-sm btn-quito-gold" :disabled="ocupado" @click="meter(p)">
+                <i class="bi bi-box-arrow-in-right me-1"></i>Meter #{{ p.numero }} {{ nombreDe(p) }}
               </button>
             </div>
-            <span class="small text-soft">
-              <template v-if="modo === 'resultados'"><i class="bi bi-hand-index me-1"></i>Toca un partido para marcar quién ganó, poner el marcador, dar un W.O. o deshacer.</template>
-              <template v-else><i class="bi bi-hand-index me-1"></i>Toca un lugar de la 1.ª ronda para cambiar la pareja: intercambiar, meter una de fuera o dejar pase libre.</template>
-            </span>
           </div>
-          <div class="panel">
-            <CuadroTorneo :torneo="torneo" editable :organizar="modo === 'organizar'" :ocultar-pases="modo !== 'organizar'" @elegir="elegir" @lugar="lugar" />
+
+          <div class="row g-3">
+            <div class="col-lg-6">
+              <div class="panel mb-3">
+                <h2 class="h6 mb-3"><i class="bi bi-play-circle text-quito-gold me-2"></i>Por jugar ({{ pendientes.length }})</h2>
+                <p v-if="!pendientes.length" class="small text-soft mb-0">{{ torneo.terminado ? 'Ya se jugaron todos los partidos.' : 'No hay partidos armados.' }}</p>
+                <div class="d-grid gap-2">
+                  <PartidoCard v-for="m in pendientes" :key="m.id" :torneo="torneo" :partido="m">
+                    <button class="btn btn-sm btn-quito-gold" :disabled="ocupado" @click="marcar(m)"><i class="bi bi-hand-index me-1"></i>Marcar ganador</button>
+                    <template v-if="!m.tercer">
+                      <button class="btn btn-sm btn-outline-light" :disabled="ocupado" @click="cambiarRivales(m)"><i class="bi bi-arrow-left-right me-1"></i>Cambiar rival</button>
+                      <button class="btn btn-sm btn-outline-light" :disabled="ocupado" title="Quitar partido" aria-label="Quitar partido" @click="quitar(m)"><i class="bi bi-x-lg"></i></button>
+                    </template>
+                  </PartidoCard>
+                </div>
+              </div>
+
+              <div v-if="torneo.esperando.length && !torneo.campeon" class="panel mb-3">
+                <h2 class="h6 mb-2"><i class="bi bi-hourglass-split text-quito-gold me-2"></i>Esperando rival ({{ torneo.esperando.length }})</h2>
+                <p class="small text-soft">Juegan con la próxima pareja que gane. Si quieres, arma el partido tú.</p>
+                <div v-for="id in torneo.esperando" :key="id" class="item">
+                  <span class="num">{{ torneo.parejas[id]?.numero }}</span>
+                  <span class="flex-grow-1 min-w-0 text-truncate">{{ nombrePareja(torneo, id) }}</span>
+                  <span class="small text-soft text-nowrap">{{ torneo.jugados[id] || 0 }} jugados</span>
+                  <button class="btn btn-sm btn-outline-danger" :disabled="ocupado" @click="retirar(id)">Retirar</button>
+                </div>
+                <div v-if="torneo.esperando.length >= 2" class="d-flex flex-wrap gap-2 mt-3">
+                  <button class="btn btn-sm btn-quito-gold" :disabled="ocupado" @click="armar"><i class="bi bi-plus-lg me-1"></i>Armar partido a mano</button>
+                  <button class="btn btn-sm btn-outline-light" :disabled="ocupado" @click="emparejar"><i class="bi bi-magic me-1"></i>Emparejar automático</button>
+                </div>
+              </div>
+
+              <div v-if="jugadosLista.length" class="panel">
+                <h2 class="h6 mb-3"><i class="bi bi-check2-square text-quito-gold me-2"></i>Jugados ({{ jugadosLista.length }})</h2>
+                <div class="d-grid gap-2">
+                  <PartidoCard v-for="m in jugadosLista" :key="m.id" :torneo="torneo" :partido="m">
+                    <button class="btn btn-sm btn-outline-light" :disabled="ocupado" @click="deshacer(m)"><i class="bi bi-arrow-counterclockwise me-1"></i>Deshacer</button>
+                  </PartidoCard>
+                </div>
+              </div>
+            </div>
+
+            <div class="col-lg-6">
+              <div class="panel">
+                <h2 class="h6 mb-3"><i class="bi bi-list-ol text-quito-gold me-2"></i>Listado general</h2>
+                <ListadoParejas :torneo="torneo" />
+              </div>
+            </div>
           </div>
         </template>
       </template>
@@ -522,7 +593,7 @@ const enlacePublico = computed(() => location.href.split('#')[0] + '#/40-Prolipa
               <div class="fw-bold text-truncate">{{ nombreDe(p) }}</div>
               <div class="small text-soft">
                 <span v-if="p.nombre_pareja">"{{ p.nombre_pareja }}"</span>
-                <span v-if="etapa === 'sorteado'" class="chip ms-1" :class="enCuadro(p.id) ? 'chip-gold' : 'chip-amber'">{{ enCuadro(p.id) ? 'En el cuadro' : 'Fuera del cuadro' }}</span>
+                <span v-if="etapa === 'sorteado'" class="chip ms-1" :class="enCuadro(p.id) ? 'chip-gold' : 'chip-amber'">{{ enCuadro(p.id) ? 'En el torneo' : 'Fuera del torneo' }}</span>
               </div>
             </div>
             <button class="btn btn-sm btn-outline-light" :disabled="ocupado" title="Editar pareja" @click="editar(p)"><i class="bi bi-pencil"></i></button>

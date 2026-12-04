@@ -11,8 +11,8 @@ const parejas = ref([])
 const cargando = ref(true)
 const errorCarga = ref('')
 const errorUsuarios = ref('')
-const cerradas = ref(false) // el administrador cerró las inscripciones (o ya hay sorteo)
-const conCuadro = ref(false) // ya hay sorteo
+const cerradas = ref(false) // el administrador cerró las inscripciones (o ya comenzó el torneo)
+const conCuadro = ref(false) // el torneo ya comenzó
 let offParejas = null
 let offTorneo = null
 
@@ -164,9 +164,9 @@ onUnmounted(() => {
           <i class="bi bi-lock-fill"></i>
           <div class="flex-grow-1">
             <h2 id="titulo-inscribir" class="h6 mb-1">Inscripciones cerradas</h2>
-            <p class="small text-soft mb-0">{{ conCuadro ? 'El sorteo ya se hizo y el torneo está en marcha.' : 'Ya no se aceptan más parejas. Pronto se hace el sorteo.' }}</p>
+            <p class="small text-soft mb-0">{{ conCuadro ? 'El torneo ya está en marcha.' : 'Ya no se aceptan más parejas. Pronto comienza el torneo.' }}</p>
           </div>
-          <router-link to="/40-Prolipa/torneo" class="btn btn-quito-gold btn-sm"><i class="bi bi-trophy me-1"></i>Ver el cuadro</router-link>
+          <router-link to="/40-Prolipa/torneo" class="btn btn-quito-gold btn-sm"><i class="bi bi-trophy me-1"></i>Ver los partidos</router-link>
         </div>
 
         <!-- Formulario -->

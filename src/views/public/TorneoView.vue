@@ -1,6 +1,7 @@
 <script setup>
-import { ref, onMounted, onUnmounted } from 'vue'
-import CuadroTorneo from '../../components/CuadroTorneo.vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
+import PartidoCard from '../../components/PartidoCard.vue'
+import ListadoParejas from '../../components/ListadoParejas.vue'
 import { escucharTorneo, nombrePareja } from '../../online/torneo'
 import { escucharParejas } from '../../online/inscripciones'
 
@@ -9,6 +10,10 @@ const cargando = ref(true)
 const error = ref('')
 const inscritas = ref(0)
 const offs = []
+
+const pendientes = computed(() => (torneo.value?.sorteado ? torneo.value.partidos.filter((m) => !m.g) : []))
+const jugados = computed(() => (torneo.value?.sorteado ? torneo.value.partidos.filter((m) => m.g).sort((x, y) => (y.tf || 0) - (x.tf || 0)) : []))
+const podio = computed(() => !!torneo.value && (torneo.value.campeon || torneo.value.final))
 
 onMounted(() => {
   offs.push(
@@ -32,8 +37,8 @@ onUnmounted(() => offs.forEach((f) => f?.()))
   <div>
     <header class="page-head">
       <span class="eyebrow"><span class="punto-vivo"></span>En vivo</span>
-      <h1>Cuadro del torneo</h1>
-      <p>Cuadro de eliminación directa. Se actualiza solo con cada resultado.</p>
+      <h1>Partidos del torneo</h1>
+      <p>La pareja que pierde queda fuera; la que gana espera a su siguiente rival. Se actualiza solo con cada resultado.</p>
     </header>
 
     <div v-if="cargando" class="text-center py-5"><div class="spinner-border text-warning"></div></div>
@@ -41,45 +46,73 @@ onUnmounted(() => offs.forEach((f) => f?.()))
 
     <div v-else-if="!torneo?.sorteado" class="panel vacio-estado">
       <div class="icono"><i class="bi bi-hourglass-split"></i></div>
-      <h2>El sorteo todavía no se hace</h2>
-      <p v-if="torneo">Las inscripciones ya se cerraron con <b>{{ inscritas }}</b> parejas. Pronto se hace el sorteo y aquí verás quién juega contra quién.</p>
+      <h2>El torneo todavía no comienza</h2>
+      <p v-if="torneo">Las inscripciones ya se cerraron con <b>{{ inscritas }}</b> parejas. Pronto se arman los partidos y aquí verás quién juega contra quién.</p>
       <template v-else>
-        <p>Hay <b>{{ inscritas }}</b> parejas inscritas. Cuando cierren las inscripciones aquí verás quién juega contra quién.</p>
+        <p>Hay <b>{{ inscritas }}</b> parejas inscritas. Cuando comience el torneo aquí verás quién juega contra quién.</p>
         <router-link to="/40-Prolipa/parejas" class="btn btn-quito-gold"><i class="bi bi-pencil-square me-1"></i>Inscribir mi pareja</router-link>
       </template>
     </div>
 
     <template v-else>
-      <div v-if="torneo.campeon" class="podio mb-3">
+      <div v-if="podio" class="podio mb-3">
         <div class="lugar primero">
           <i class="bi bi-trophy-fill"></i>
           <div class="min-w-0">
             <div class="etiqueta">Campeones</div>
-            <div class="nombre">{{ nombrePareja(torneo, torneo.campeon) }}</div>
+            <div class="nombre">{{ torneo.campeon ? nombrePareja(torneo, torneo.campeon) : 'Se juega la final' }}</div>
           </div>
         </div>
-        <div v-if="torneo.subcampeon" class="lugar segundo">
+        <div class="lugar segundo">
           <span class="medalla">2</span>
           <div class="min-w-0">
-            <div class="etiqueta">Subcampeones</div>
-            <div class="nombre">{{ nombrePareja(torneo, torneo.subcampeon) }}</div>
+            <div class="etiqueta">2.º lugar</div>
+            <div class="nombre">{{ torneo.subcampeon ? nombrePareja(torneo, torneo.subcampeon) : 'Por definir' }}</div>
           </div>
         </div>
-        <div v-if="torneo.tercerLugar" class="lugar tercero">
+        <div class="lugar tercero">
           <span class="medalla">3</span>
           <div class="min-w-0">
-            <div class="etiqueta">Tercer lugar</div>
+            <div class="etiqueta">3.er lugar</div>
             <div class="nombre">{{ torneo.tercero ? nombrePareja(torneo, torneo.tercero) : 'Por jugarse' }}</div>
           </div>
         </div>
       </div>
-      <div class="d-flex flex-wrap gap-3 small text-soft mb-2 leyenda">
-        <span><i class="bi bi-check-circle-fill text-quito-gold me-1"></i>Ganó el partido</span>
-        <span><span class="num-ej">5</span> Número de inscripción</span>
-        <span class="d-sm-none"><i class="bi bi-arrows me-1"></i>Desliza para ver las rondas</span>
+
+      <div class="cifras mb-3">
+        <div v-if="!torneo.campeon"><b>{{ torneo.activas.length }}</b> siguen en carrera</div>
+        <div><b>{{ jugados.length }}</b> partidos jugados</div>
+        <div v-if="pendientes.length"><b>{{ pendientes.length }}</b> por jugar</div>
       </div>
-      <div class="panel">
-        <CuadroTorneo :torneo="torneo" />
+
+      <div class="row g-3">
+        <div class="col-lg-6">
+          <div v-if="pendientes.length" class="panel mb-3">
+            <h2 class="h6 mb-3"><i class="bi bi-play-circle text-quito-gold me-2"></i>Por jugar</h2>
+            <div class="d-grid gap-2">
+              <PartidoCard v-for="m in pendientes" :key="m.id" :torneo="torneo" :partido="m" />
+            </div>
+          </div>
+          <div v-if="torneo.esperando.length && !torneo.campeon" class="panel mb-3">
+            <h2 class="h6 mb-2"><i class="bi bi-hourglass-split text-quito-gold me-2"></i>Esperando rival</h2>
+            <p class="small text-soft mb-2">Juegan contra la próxima pareja que gane.</p>
+            <div class="d-flex flex-wrap gap-2">
+              <span v-for="id in torneo.esperando" :key="id" class="chip">#{{ torneo.parejas[id]?.numero }} {{ nombrePareja(torneo, id) }}</span>
+            </div>
+          </div>
+          <div v-if="jugados.length" class="panel">
+            <h2 class="h6 mb-3"><i class="bi bi-check2-square text-quito-gold me-2"></i>Resultados</h2>
+            <div class="d-grid gap-2">
+              <PartidoCard v-for="m in jugados" :key="m.id" :torneo="torneo" :partido="m" />
+            </div>
+          </div>
+        </div>
+        <div class="col-lg-6">
+          <div class="panel">
+            <h2 class="h6 mb-3"><i class="bi bi-list-ol text-quito-gold me-2"></i>Listado general de parejas</h2>
+            <ListadoParejas :torneo="torneo" />
+          </div>
+        </div>
       </div>
     </template>
   </div>
@@ -155,12 +188,16 @@ onUnmounted(() => offs.forEach((f) => f?.()))
 .min-w-0 {
   min-width: 0;
 }
-.num-ej {
-  font-size: 0.68rem;
-  font-weight: 800;
-  background: #262a35;
-  border-radius: 6px;
-  padding: 0.05rem 0.35rem;
-  color: rgba(255, 255, 255, 0.75);
+.cifras {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+  color: var(--texto-suave);
+  font-size: 0.9rem;
+}
+.cifras b {
+  color: #fff;
+  font-family: var(--fuente-titulos);
+  font-size: 1.15rem;
 }
 </style>

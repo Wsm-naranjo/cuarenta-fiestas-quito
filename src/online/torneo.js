@@ -1,36 +1,43 @@
 /**
  * Torneo en Firebase: torneo = { estado, ts, datos } (datos = texto JSON).
- * - datos.parejas: copia de las parejas al momento del sorteo { id: { n1, n2, nombre, numero } }
- * - datos.primera: primera ronda sorteada [[a, b], ...]
- * - datos.resultados: { "ronda-partido": { a, b, g, pa, pb, wo, ts } }
- * Si existe pero sin primera ronda: inscripciones cerradas, esperando el sorteo.
+ * Formato "listado de partidos" (ver ../torneo/cola.js):
+ * - datos.iniciado: ya se armaron los primeros partidos
+ * - datos.parejas: copia de las parejas que juegan { id: { n1, n2, nombre, numero } }
+ * - datos.partidos: [ { id, a, b, n, tercer?, g?, pa?, pb?, wo?, ts, tf? } ]
+ * - datos.retiradas: { id: cuándo }
+ * Si existe pero sin iniciar: inscripciones cerradas, esperando el comienzo.
  * Solo el administrador puede escribir (lo controlan las reglas de Firebase).
  */
 import { ref as dbRef, onValue, runTransaction, remove } from 'firebase/database'
 import { db, ahora } from '../firebase'
-import { sortear, calcular, cambiarLugar, BYE } from '../torneo/cuadro'
+import { estado as calcularEstado, emparejar, anotar, deshacer, intercambiar, armarPartido, quitarPartido, retirar, agregar } from '../torneo/cola'
 
 const RAIZ = 'torneo'
 
-function leer(nodo) {
-  if (!nodo) return null
-  const d = JSON.parse(nodo.datos || '{}')
-  const parejas = d.parejas || {}
-  const primera = d.primera || []
-  const resultados = d.resultados || {}
-  // Sin primera ronda = inscripciones cerradas pero todavía sin sorteo
-  if (!primera.length)
-    return { estado: nodo.estado, ts: nodo.ts, sorteado: false, parejas, primera, resultados, rondas: [], tercerLugar: null, campeon: null, subcampeon: null, tercero: null, terminado: false }
-  return { estado: nodo.estado, ts: nodo.ts, sorteado: true, parejas, primera, resultados, ...calcular(primera, resultados) }
+const datosDe = (nodo) => {
+  const d = JSON.parse(nodo?.datos || '{}')
+  return { iniciado: !!d.iniciado && Array.isArray(d.partidos), parejas: d.parejas || {}, partidos: d.partidos || [], retiradas: d.retiradas || {} }
 }
 
-const escribir = (t) => ({
-  estado: t.estado,
-  ts: ahora(),
-  datos: JSON.stringify({ parejas: t.parejas, primera: t.primera, resultados: t.resultados }),
-})
+function leer(nodo) {
+  if (!nodo) return null
+  const d = datosDe(nodo)
+  const base = { estado: nodo.estado, ts: nodo.ts, sorteado: d.iniciado, datos: d }
+  if (!d.iniciado)
+    return { ...base, parejas: d.parejas, partidos: [], pendientes: [], terminados: [], activas: [], esperando: [], eliminadas: [], jugados: {}, ganados: {}, campeon: null, subcampeon: null, tercero: null, terminado: false }
+  return { ...base, ...calcularEstado(d) }
+}
 
-/** Escucha el torneo. callback(torneo | null) — null = todavía no se sortea */
+const escribir = (d) => {
+  const e = d.iniciado ? calcularEstado(d) : null
+  return {
+    estado: !d.iniciado ? 'cerrado' : e.terminado ? 'finalizado' : 'en_curso',
+    ts: ahora(),
+    datos: JSON.stringify(d),
+  }
+}
+
+/** Escucha el torneo. callback(torneo | null) — null = inscripciones abiertas */
 export function escucharTorneo(callback, alFallar) {
   return onValue(
     dbRef(db, RAIZ),
@@ -41,98 +48,110 @@ export function escucharTorneo(callback, alFallar) {
 
 /** Nombre a mostrar de una pareja */
 export function nombrePareja(t, id) {
-  if (id === BYE) return 'Pase libre'
   const p = t?.parejas?.[id]
   if (!p) return 'Por definir'
   return p.nombre || `${p.n1} y ${p.n2}`
 }
 
+/**
+ * Cambia el torneo en una transacción. fn(datos, existe) cambia `datos` y devuelve
+ * un texto de error, o null si todo bien. Si devuelve 'BORRAR', se borra el torneo.
+ */
 async function cambiar(fn) {
   let error = null
   const res = await runTransaction(dbRef(db, RAIZ), (nodo) => {
     error = null
-    const t = leer(nodo)
-    const r = fn(t)
+    const d = nodo ? datosDe(nodo) : { iniciado: false, parejas: {}, partidos: [], retiradas: {} }
+    const r = fn(d, !!nodo)
+    if (r === 'BORRAR') return null
     if (typeof r === 'string') {
       error = r
-      return
+      return // cancela
     }
-    return r === null ? null : escribir(r)
+    return escribir(d)
   })
   if (error) throw new Error(error)
   if (!res.committed) throw new Error('No se pudo guardar.')
 }
 
 const copiaPareja = (p) => ({ n1: p.jugador1.nombre, n2: p.jugador2.nombre, nombre: p.nombre_pareja || '', numero: p.numero })
+const opciones = () => ({ ahora: ahora() })
 
-/** Cierra las inscripciones sin sortear todavía */
+/** Cierra las inscripciones sin comenzar todavía */
 export function cerrarInscripciones() {
-  return cambiar((t) => (t ? 'Las inscripciones ya están cerradas.' : { estado: 'cerrado', parejas: {}, primera: [], resultados: {} }))
+  return cambiar((d, existe) => (existe ? 'Las inscripciones ya están cerradas.' : null))
 }
 
-/** Vuelve a abrir las inscripciones (solo si todavía no hay sorteo) */
+/** Vuelve a abrir las inscripciones (solo si el torneo no ha comenzado) */
 export function abrirInscripciones() {
-  return cambiar((t) => (t?.sorteado ? 'Ya hay sorteo. Usa "Reiniciar torneo" para volver a inscripciones.' : null))
+  return cambiar((d) => (d.iniciado ? 'El torneo ya comenzó. Usa "Reiniciar torneo" para volver a inscripciones.' : 'BORRAR'))
 }
 
-/** Sortea y comienza el torneo con las parejas inscritas */
+/** Comienza el torneo: arma al azar los primeros partidos con todas las parejas inscritas */
 export function comenzarTorneo(parejas) {
-  return cambiar((t) => {
-    if (t && Object.keys(t.resultados).length) return 'El torneo ya tiene resultados. Reinícialo si quieres volver a sortear.'
+  return cambiar((d) => {
+    if (d.partidos.some((m) => m.g)) return 'El torneo ya tiene resultados. Reinícialo si quieres volver a empezar.'
     if (parejas.length < 2) return 'Se necesitan al menos 2 parejas.'
-    const copia = {}
-    parejas.forEach((p) => (copia[p.id] = copiaPareja(p)))
-    return { estado: 'en_curso', parejas: copia, primera: sortear(parejas.map((p) => p.id)), resultados: {} }
+    d.iniciado = true
+    d.parejas = {}
+    d.partidos = []
+    d.retiradas = {}
+    parejas.forEach((p) => (d.parejas[p.id] = copiaPareja(p)))
+    emparejar(d, opciones())
+    return null
   })
 }
 
-/** Guarda quién ganó un partido (con marcador opcional o W.O.) */
-export function guardarResultado(partido, ganador, { pa = null, pb = null, wo = false } = {}) {
-  return cambiar((t) => {
-    if (!t) return 'No hay torneo en curso.'
-    t.resultados[partido.key] = { a: partido.a, b: partido.b, g: ganador, pa, pb, wo: !!wo, ts: ahora() }
-    t.estado = calcular(t.primera, t.resultados).terminado ? 'finalizado' : 'en_curso'
-    return t
+/** Guarda quién ganó un partido (con marcador opcional o W.O.) y arma los siguientes */
+export function guardarResultado(idPartido, ganador, marcador = {}) {
+  return cambiar((d) => (d.iniciado ? anotar(d, idPartido, ganador, marcador, opciones()) : 'El torneo no ha comenzado.'))
+}
+
+/** Borra el resultado de un partido */
+export function deshacerResultado(idPartido) {
+  return cambiar((d) => (d.iniciado ? deshacer(d, idPartido, opciones()) : 'El torneo no ha comenzado.'))
+}
+
+/** Cambia rivales: la pareja x (con partido por jugar) cambia de lugar con y */
+export function cambiarRival(x, y) {
+  return cambiar((d) => (d.iniciado ? intercambiar(d, x, y) : 'El torneo no ha comenzado.'))
+}
+
+/** Arma a mano un partido entre dos parejas que esperan rival */
+export function armarAMano(a, b) {
+  return cambiar((d) => (d.iniciado ? armarPartido(d, a, b, opciones()) : 'El torneo no ha comenzado.'))
+}
+
+/** Quita un partido por jugar (sus parejas quedan esperando rival) */
+export function quitarPartidoPendiente(idPartido) {
+  return cambiar((d) => (d.iniciado ? quitarPartido(d, idPartido) : 'El torneo no ha comenzado.'))
+}
+
+/** Arma automáticamente los partidos que falten */
+export function emparejarAhora() {
+  return cambiar((d) => {
+    if (!d.iniciado) return 'El torneo no ha comenzado.'
+    emparejar(d, opciones())
+    return null
   })
 }
 
-/** Borra el resultado de un partido (los partidos que dependían de él quedan por jugar) */
-export function deshacerResultado(key, dependientes = []) {
-  return cambiar((t) => {
-    if (!t) return 'No hay torneo en curso.'
-    delete t.resultados[key]
-    dependientes.forEach((k) => delete t.resultados[k])
-    t.estado = 'en_curso'
-    return t
-  })
+/** Retira a una pareja que espera rival */
+export function retirarPareja(id) {
+  return cambiar((d) => (d.iniciado ? retirar(d, id, opciones()) : 'El torneo no ha comenzado.'))
 }
 
-/**
- * Organiza el cuadro a mano: pone una pareja (o un pase libre) en un lugar de la 1.ª ronda.
- * Si la pareja ya estaba en el cuadro se intercambian; si venía de fuera, entra al cuadro.
- * Los resultados que dejan de valer se borran.
- */
-export function ponerEnLugar(indice, lado, nuevo, pareja = null) {
-  return cambiar((t) => {
-    if (!t?.sorteado) return 'Todavía no hay sorteo.'
-    const c = cambiarLugar(t.primera, t.resultados, indice, lado, nuevo)
-    if (c.error) return c.error
-    t.primera = c.primera
-    c.invalidos.forEach((k) => delete t.resultados[k])
-    if (pareja && nuevo !== BYE) t.parejas[nuevo] = copiaPareja(pareja)
-    const enCuadro = new Set(t.primera.flat())
-    Object.keys(t.parejas).forEach((id) => !enCuadro.has(id) && delete t.parejas[id])
-    t.estado = calcular(t.primera, t.resultados).terminado ? 'finalizado' : 'en_curso'
-    return t
-  })
+/** Mete al torneo una pareja que se inscribió después del comienzo */
+export function meterPareja(pareja) {
+  return cambiar((d) => (d.iniciado ? agregar(d, pareja.id, copiaPareja(pareja), opciones()) : 'El torneo no ha comenzado.'))
 }
 
-/** Actualiza los nombres de una pareja que ya está en el cuadro */
+/** Actualiza los nombres de una pareja que ya está en el torneo */
 export function actualizarPareja(pareja) {
-  return cambiar((t) => {
-    if (!t) return null
-    if (t.parejas[pareja.id]) t.parejas[pareja.id] = { ...copiaPareja(pareja), numero: t.parejas[pareja.id].numero }
-    return t
+  return cambiar((d, existe) => {
+    if (!existe) return 'BORRAR'
+    if (d.parejas[pareja.id]) d.parejas[pareja.id] = { ...copiaPareja(pareja), numero: d.parejas[pareja.id].numero }
+    return null
   })
 }
 
